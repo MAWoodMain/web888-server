@@ -6,6 +6,6 @@
     "test:regression": "node tests/test_ctc.js && npm run test:native-browser"
   },
   "devDependencies": {
-    "playwright": "1.55.0"
+    "playwright": "1.66.1"
   }
 }
