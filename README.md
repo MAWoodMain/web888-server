@@ -12,69 +12,96 @@ This code is forked from KiwiSDR project.
 1. Disable ToDA extention for now
 1. Use CMake as build system instead of Makefile, gcc as compiler instead of clang.
 
-## Setup a build enviorment by qemu
+## Private installations
 
-The instruction is only tested on Debian. It may work on Ubuntu as well but not testsed.
+Read the [deployment checklist](docs/private-deployment.md) before connecting
+the device. On the appliance, run `sh tools/check-appliance.sh` from a trusted
+copy. Exit 0 means the installed Alpine 3.20 package meets the SSH advisory
+minimum, 1 means older and 2 means unknown. Confirm the running daemon and
+persistent firmware separately. Server builds cannot patch OpenSSH.
 
-1. Install necessary packages
-```
-# sudo apt install qemu-user-static binfmt-support wget
-```
+Set and verify distinct, strong administrator and listener passwords in the
+UI first. Keep a recovery path. On a trusted computer, put offline copies of
+`admin.json` and `websdr.json` in a private POSIX directory outside the checkout.
+For encrypted placeholders use the UI instead.
 
-2. Create a virtual ARM enviroment (!!not a VM!!)
-```
-# mkdir ~/alpine
-# cd ~/alpine
-# wget http://dl-cdn.alpinelinux.org/alpine/v3.20/main/armv7/apk-tools-static-2.14.4-r1.apk
-# mkdir alpine-apk
-# tar -zxf apk-tools-static-2.14.4-r1.apk --directory=alpine-apk --warning=no-unknown-keyword
-# mkdir -p alpine-root/usr/bin
-# cp /usr/bin/qemu-arm-static alpine-root/usr/bin/
-# mkdir -p alpine-root/etc
-# cp /etc/resolv.conf alpine-root/etc/
-# cp -r alpine-apk/sbin alpine-root/
-# sudo chroot alpine-root /sbin/apk.static --repository http://dl-cdn.alpinelinux.org/alpine/v3.20/main --update-cache --allow-untrusted --initdb add alpine-base
+```sh
+python3 tools/private_config.py /path/to/private-copy
+# After reviewing the preview
+python3 tools/private_config.py /path/to/private-copy --apply
 ```
 
-Configure apk repo, add main and community channels.
-```
-# echo http://dl-cdn.alpinelinux.org/alpine/v3.20/main | sudo tee alpine-root/etc/apk/repositories
-# echo http://dl-cdn.alpinelinux.org/alpine/v3.20/community | sudo tee -a alpine-root/etc/apk/repositories
+This turns off both local auto-logins, anonymous channels, registration,
+automatic NAT requests and dynamic DNS startup. It selects Domain Name,
+restricts the console to local access and removes the MQTT broker setting.
+MQTT credentials are retained. Disable independent proxy services, existing
+port forwards and unwanted decoder reports separately.
+
+Keep the backup directory private. Each file is replaced atomically. Restore
+both originals after any interruption. Only transfer the two reviewed JSON
+files to the stopped receiver. Verify settings and access after reboot.
+
+## Build for ARMv7 with QEMU
+
+Use a workspace on a filesystem allowing execution and device nodes (set
+`TMPDIR` accordingly). Use a disposable Debian builder with ARM binfmt support enabled. A chroot
+shares the host kernel. Keep production secrets and unrelated source trees
+off the builder. The setup script retains Alpine 3.21 for compatibility with
+the existing toolchain. That branch has [on-request support only](https://alpinelinux.org/releases/).
+Check the target's shared libraries before deploying a build.
+
+Start at the root of a clean checkout of the revision you intend to build.
+Review `tools/setup.sh` and the submodule URLs before running these commands.
+The setup script checks the ARMv7 minirootfs against a pinned SHA-256 digest
+before extraction. Stop if verification fails. To refresh the pin, verify the
+new archive against its detached signature and the release signing key
+published on [Alpine Downloads](https://alpinelinux.org/downloads/) first.
+
+```sh
+set -eu
+sudo apt install qemu-user-static binfmt-support curl ca-certificates tar coreutils file
+git submodule update --init --recursive
+git rev-parse HEAD
+git submodule status --recursive
+src=$PWD
+workspace=$(mktemp -d)
+git ls-files --recurse-submodules -z > "$workspace/files"
+tar -cf "$workspace/source.tar" --null -T "$workspace/files"
+cd "$workspace"
+sudo sh "$src/tools/setup.sh"
 ```
 
-3. Get into the virtual enviroment, *This command will be used next time after you exist from the virtual enviroment*
-```
-sudo chroot alpine-root /bin/sh --login
+Build as an unprivileged user inside the new chroot. Copy only tracked files
+so the build does not need a Git credential or a writable host checkout.
+The default EiBi station schedule is the bundled snapshot and may be stale.
+Pass `-DEIBI_SCHEDULE=/path/to/reviewed.csv` to CMake for a trusted local
+replacement. Some external dependencies still need network access.
+
+```sh
+sudo chroot alpine-root /bin/sh -ec 'adduser -D builder'
+sudo chroot --userspec=builder:builder alpine-root /bin/sh -ec '
+    export HOME=/home/builder
+    cd "$HOME"
+    tar -xf -
+    cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+    cmake --build build --parallel
+' < source.tar
+sudo file alpine-root/home/builder/build/websdr.bin
+sudo sha256sum alpine-root/home/builder/build/websdr.bin
 ```
 
-run the following commands to install the build tools
-```
-# apk update
-# apk add openssh-server wpa_supplicant git dhcpcd dnsmasq u-boot-tools hostapd iptables avahi dbus chrony gpsd curl-dev htop frp jq libunwind zlib noip2 noip2-openrc netpbm musl-dev linux-headers g++ gcc cmake make minify fftw-dev fdk-aac-dev pkgconf perl gpsd-dev libunwind-dev zlib-dev sqlite-dev sqlite-static libconfig-static libconfig-dev patch automake autoconf
-```
+Confirm a 32-bit ARM EABI5 binary with interpreter `/lib/ld-musl-armhf.so.1`.
+Keep the binary hash and source revisions with your build records.
+Test on matching Zynq hardware before replacing `websdr.bin` on the TF card.
+Replacing the server alone does not update the operating system or SSH.
 
-4. Inside the virtual enviroment, it is like a normal linux. You can use git to enlist the code, update submodules and use cmake to build the binary.
-```
-# cd /root
-# git clone https://github.com/raspsdr/server
-# cd server
-# git submodule update --init
-# mkdir build
-# cd build
-# cmake ..
-# cmake --build .
-```
-
-5. Use the compiled binary websdr.bin to replace the one in the root of your TF card.
-   When `ENABLE_ACARS=ON`, also install `build/acarsdec` as
-   `/media/mmcblk0p1/acarsdec` and make it executable. The server feeds this
-   audio-only decoder raw 12 kHz mono PCM. The bundled frontend links directly
-   to the acarsdec decoder core and does not require SDR or audio-file libraries.
-   The AIS decoder is built into `websdr.bin`; no separate AIS executable is
-   installed. The extension receives one selected NFM channel:
-   AIS 1 at 161.975 MHz or AIS 2 at 162.025 MHz.
-
-6. Happy hack
+When `ENABLE_ACARS=ON`, also install `build/acarsdec` as
+`/media/mmcblk0p1/acarsdec` and make it executable. The server feeds this
+audio-only decoder raw 12 kHz mono PCM. The bundled frontend links directly
+to the acarsdec decoder core and does not require SDR or audio-file libraries.
+The AIS decoder is built into `websdr.bin`; no separate AIS executable is
+installed. The extension receives one selected NFM channel:
+AIS 1 at 161.975 MHz or AIS 2 at 162.025 MHz.
 
 ## Native browser harness
 
@@ -85,7 +112,7 @@ and opens the UI in headless Chromium.
 Install the browser test dependency and Chromium once:
 
 ```sh
-npm install
+npm ci
 npx playwright install chromium
 ```
 
