@@ -106,7 +106,7 @@ Important build behavior:
   generation.
 - CMake generates `build/extint.cpp`, `build/version.h`, `build/EiBi.h`, the
   `build/edata_*.cpp` files, copied configuration, and embedded web assets.
-- Configuration downloads the current EiBi schedule and HFDL may download and
+- Configuration copies a local EiBi schedule and HFDL may download and
   build external projects, so a clean build can require network access.
 - The post-build step strips `websdr.bin` and writes symbols to `websdr.dbg`.
 

@@ -234,6 +234,11 @@ set_source_files_properties(${SUPER_NR_SOURCES} PROPERTIES
     COMPILE_OPTIONS "-fno-fast-math;-ffp-contract=off"
 )
 
+# Expose the GNU qsort_r declaration on Linux hosts with modern C compilers.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set_property(SOURCE extensions/FT8/ft8_lib/ft8/osd.c APPEND PROPERTY COMPILE_DEFINITIONS _GNU_SOURCE)
+endif()
+
 add_executable(websdr.bin ${KIWI_SRCS} ${EXT_SRCS}
     "${UPSTREAM_DIR}/rx/super_nr/super_nr.c"
     ${CMAKE_BINARY_DIR}/edata_always.cpp ${CMAKE_BINARY_DIR}/edata_always2.cpp ${CMAKE_BINARY_DIR}/edata_embed.cpp
@@ -639,38 +644,10 @@ add_custom_target(copy_libfdk_target DEPENDS ${PROJECT_BINARY_DIR}/libfdk-aac.so
 add_dependencies(websdr.bin copy_config_target)
 add_dependencies(websdr.bin copy_libfdk_target)
 
-# Function to download the file only if it's outdated or doesn't exist
-function(download_if_needed url local_file)
-    # Check if the local file exists
-    if(EXISTS "${local_file}")
-        # Get the local file's modification time
-        file(TIMESTAMP "${local_file}" LOCAL_TIMESTAMP)
-    else()
-        # If it doesn't exist, set LOCAL_TIMESTAMP to a very old time
-        set(LOCAL_TIMESTAMP 0)
-    endif()
-
-    # Fetch the remote file's modification time
-    file(DOWNLOAD "${url}" "${local_file}.tmp" STATUS status)
-    if(NOT status EQUAL 0)
-        message(FATAL_ERROR "Failed to download file: ${status}")
-    endif()
-
-    file(TIMESTAMP "${local_file}.tmp" REMOTE_TIMESTAMP)
-
-    # Compare timestamps
-    if(REMOTE_TIMESTAMP GREATER LOCAL_TIMESTAMP)
-        # Only rename if the remote file is newer
-        file(RENAME "${local_file}.tmp" "${local_file}")
-        message(STATUS "Downloaded new version of the file: ${local_file}")
-    else()
-        # Clean up the temporary file
-        file(REMOVE "${local_file}.tmp")
-        message(STATUS "Local file is up to date: ${local_file}")
-    endif()
-endfunction()
-
-download_if_needed("http://www.eibispace.de/dx/sked-a26.csv" ${PROJECT_BINARY_DIR}/sked-current.csv)
+# Schedule data becomes compiled source. Use reviewed local input only.
+set(EIBI_SCHEDULE "${UPSTREAM_DIR}/pkgs/EiBi/eibi.in" CACHE FILEPATH
+    "Trusted local EiBi semicolon-separated schedule")
+configure_file("${EIBI_SCHEDULE}" "${PROJECT_BINARY_DIR}/sked-current.csv" COPYONLY)
 
 add_executable(eibi_proc ${UPSTREAM_DIR}/pkgs/EiBi/eibi_proc.cpp)
 target_include_directories(eibi_proc PUBLIC
